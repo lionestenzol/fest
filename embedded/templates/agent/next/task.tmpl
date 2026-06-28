@@ -1,0 +1,51 @@
+{{/*
+TEMPLATE: next/task.tmpl
+PURPOSE: Shown when fest next finds an available task
+
+With inline context (default):
+  Shows layered goals, full task content, and festival rules inline.
+  Minimal metadata header for agent consumption.
+
+Without inline context (--no-context):
+  Shows metadata and paths to context files for manual reading.
+*/}}
+{{- if .InstructionHeader}}
+{{.InstructionHeader}}
+{{- end}}
+{{.Header}}
+{{.TaskLine}}
+{{.PathLine}}
+{{.PhaseLine}}
+{{.SequenceLine}}
+{{- if .WorkingDirLine}}
+{{.WorkingDirLine}}
+{{- end}}
+{{- if .AutonomyLine}}
+{{.AutonomyLine}}
+{{- end}}
+{{- if .ProgressLine}}
+{{.ProgressLine}}
+{{- end}}
+{{- if .ParallelSection}}
+
+{{.ParallelSection}}
+{{- end}}
+{{- if .LayeredGoalsSection}}
+
+{{.LayeredGoalsSection}}
+{{- end}}
+{{- if .ContextSection}}
+{{.ContextSection}}
+{{- end}}
+{{- if .FestivalRulesSection}}
+{{.FestivalRulesSection}}
+{{- end}}
+{{- if .TaskContentSection}}
+{{.TaskContentSection}}
+{{- end}}
+
+When complete, run:
+  {{.ProgressCmd}}
+
+When ready for the next task, run:
+  fest next

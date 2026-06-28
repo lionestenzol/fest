@@ -1,0 +1,15 @@
+my-festival/                         type: implementation
+├── FESTIVAL_GOAL.md                 [REQUIRED] Festival objective
+├── FESTIVAL_OVERVIEW.md             [REQUIRED] Goal and scope
+├── FESTIVAL_RULES.md                [REQUIRED] Quality standards
+├── TODO.md                          Progress tracking
+├── fest.yaml                        Quality gate config
+├── gates/
+│   └── implementation/              Configurable quality gate templates
+│       ├── QUALITY_GATE_TESTING.md
+│       ├── QUALITY_GATE_REVIEW.md
+│       ├── QUALITY_GATE_ITERATE.md
+│       └── QUALITY_GATE_FEST_COMMIT.md
+│
+└── 001_IMPLEMENT/                   type: implementation
+    └── PHASE_GOAL.md                [REQUIRED] Phase objectives

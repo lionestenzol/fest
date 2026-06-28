@@ -1,0 +1,463 @@
+package workflow
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"sync"
+	"time"
+
+	"github.com/Obedience-Corp/fest/internal/yamlutil"
+	"gopkg.in/yaml.v3"
+)
+
+const (
+	// StateFileName is the legacy YAML workflow state file name.
+	// Exported for migration detection in the progress package.
+	StateFileName = "workflow_state.yaml"
+	stateDirName  = ".fest"
+	stateVersion  = 2 // Version 2 uses festival-level storage
+)
+
+// StateStore is an interface for persisting workflow state via the progress event log.
+// The progress.Store implements this interface, allowing workflow state to be stored
+// as events in progress_events.jsonl instead of a separate YAML file.
+type StateStore interface {
+	// LoadWorkflowPhaseState returns the materialized workflow state for a phase.
+	// Returns nil, false if no workflow state exists for the phase.
+	LoadWorkflowPhaseState(phaseName string) (*WorkflowState, bool)
+
+	// QueueWorkflowEvents queues workflow events to be written on next save.
+	QueueWorkflowEvents(events []WorkflowEvent)
+
+	// SaveEvents persists all queued events to disk.
+	SaveEvents(ctx context.Context) error
+}
+
+// WorkflowEvent is a lightweight event representation used to communicate
+// workflow state changes from the workflow package to the progress store
+// without importing the progress package (avoiding import cycles).
+type WorkflowEvent struct {
+	EventType  string
+	Phase      string
+	Step       int
+	TotalSteps int
+	Feedback   string
+}
+
+// StepState tracks the state of a single workflow step.
+type StepState struct {
+	// Number is the step number.
+	Number int `yaml:"number" json:"number"`
+
+	// Status is the current execution status.
+	Status StepStatus `yaml:"status" json:"status"`
+
+	// StartedAt is when the step was started.
+	StartedAt *time.Time `yaml:"started_at,omitempty" json:"started_at,omitempty"`
+
+	// CompletedAt is when the step was completed.
+	CompletedAt *time.Time `yaml:"completed_at,omitempty" json:"completed_at,omitempty"`
+
+	// Feedback stores rejection reasons or notes.
+	Feedback string `yaml:"feedback,omitempty" json:"feedback,omitempty"`
+}
+
+// FestivalWorkflowState contains workflow state for all phases in a festival.
+// Stored at <festival>/.fest/workflow_state.yaml
+type FestivalWorkflowState struct {
+	// Version for future migrations.
+	Version int `yaml:"version" json:"version"`
+
+	// Phases maps phase directory name to phase workflow state.
+	Phases map[string]*WorkflowState `yaml:"phases" json:"phases"`
+
+	// UpdatedAt is the last time any phase state was modified.
+	UpdatedAt time.Time `yaml:"updated_at" json:"updated_at"`
+
+	// CreatedAt is when the festival workflow state was created.
+	CreatedAt time.Time `yaml:"created_at" json:"created_at"`
+}
+
+// WorkflowState tracks the workflow progress for a single phase.
+type WorkflowState struct {
+	// CurrentStep is the step number currently being executed.
+	CurrentStep int `yaml:"current_step" json:"current_step"`
+
+	// TotalSteps is the total number of steps in the workflow.
+	TotalSteps int `yaml:"total_steps" json:"total_steps"`
+
+	// Steps maps step number to step state.
+	Steps map[int]*StepState `yaml:"steps" json:"steps"`
+
+	// UpdatedAt is the last time the state was modified.
+	UpdatedAt time.Time `yaml:"updated_at" json:"updated_at"`
+
+	// CreatedAt is when the workflow was started.
+	CreatedAt time.Time `yaml:"created_at" json:"created_at"`
+}
+
+// festivalStateMu protects concurrent access to festival workflow state files
+var festivalStateMu sync.Mutex
+
+// NewWorkflowState creates a new workflow state with the given total steps.
+func NewWorkflowState(totalSteps int) *WorkflowState {
+	now := time.Now().UTC()
+	return &WorkflowState{
+		CurrentStep: 1,
+		TotalSteps:  totalSteps,
+		Steps:       make(map[int]*StepState),
+		UpdatedAt:   now,
+		CreatedAt:   now,
+	}
+}
+
+// NewFestivalWorkflowState creates a new festival-level workflow state.
+func NewFestivalWorkflowState() *FestivalWorkflowState {
+	now := time.Now().UTC()
+	return &FestivalWorkflowState{
+		Version:   stateVersion,
+		Phases:    make(map[string]*WorkflowState),
+		UpdatedAt: now,
+		CreatedAt: now,
+	}
+}
+
+// loadFestivalState loads the festival-level workflow state file.
+// Returns a new state if the file doesn't exist.
+func loadFestivalState(ctx context.Context, festivalPath string) (*FestivalWorkflowState, error) {
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	default:
+	}
+
+	statePath := filepath.Join(festivalPath, stateDirName, StateFileName)
+
+	data, err := os.ReadFile(statePath)
+	if os.IsNotExist(err) {
+		return NewFestivalWorkflowState(), nil
+	}
+	if err != nil {
+		return nil, err
+	}
+
+	var state FestivalWorkflowState
+	if err := yaml.Unmarshal(data, &state); err != nil {
+		return nil, err
+	}
+
+	// Ensure maps are initialized
+	if state.Phases == nil {
+		state.Phases = make(map[string]*WorkflowState)
+	}
+	for _, phaseState := range state.Phases {
+		if phaseState.Steps == nil {
+			phaseState.Steps = make(map[int]*StepState)
+		}
+	}
+
+	return &state, nil
+}
+
+// saveFestivalState persists the festival-level workflow state file.
+func saveFestivalState(ctx context.Context, festivalPath string, state *FestivalWorkflowState) error {
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	default:
+	}
+
+	state.UpdatedAt = time.Now().UTC()
+
+	stateDir := filepath.Join(festivalPath, stateDirName)
+	if err := os.MkdirAll(stateDir, 0755); err != nil {
+		return err
+	}
+
+	data, err := yamlutil.Marshal(state)
+	if err != nil {
+		return err
+	}
+
+	statePath := filepath.Join(stateDir, StateFileName)
+	return os.WriteFile(statePath, data, 0644)
+}
+
+// LoadState loads workflow state for a specific phase from the festival-level state file.
+// Returns a new state if no state exists for this phase.
+func LoadState(ctx context.Context, festivalPath, phaseName string) (*WorkflowState, error) {
+	festivalStateMu.Lock()
+	defer festivalStateMu.Unlock()
+
+	festState, err := loadFestivalState(ctx, festivalPath)
+	if err != nil {
+		return nil, err
+	}
+
+	phaseState, ok := festState.Phases[phaseName]
+	if !ok {
+		return NewWorkflowState(0), nil
+	}
+
+	// Ensure maps are initialized
+	if phaseState.Steps == nil {
+		phaseState.Steps = make(map[int]*StepState)
+	}
+
+	return phaseState, nil
+}
+
+// LoadStateFromStore loads workflow state for a specific phase from a StateStore.
+// This reads from the JSONL-backed store instead of the YAML file.
+// Returns a new state if no state exists for this phase.
+func LoadStateFromStore(store StateStore, phaseName string) (*WorkflowState, error) {
+	state, ok := store.LoadWorkflowPhaseState(phaseName)
+	if !ok || state == nil {
+		return NewWorkflowState(0), nil
+	}
+
+	if state.Steps == nil {
+		state.Steps = make(map[int]*StepState)
+	}
+
+	return state, nil
+}
+
+// Save persists the workflow state for a specific phase to the festival-level state file.
+func (s *WorkflowState) Save(ctx context.Context, festivalPath, phaseName string) error {
+	festivalStateMu.Lock()
+	defer festivalStateMu.Unlock()
+
+	s.UpdatedAt = time.Now().UTC()
+
+	// Load existing festival state
+	festState, err := loadFestivalState(ctx, festivalPath)
+	if err != nil {
+		return err
+	}
+
+	// Update phase entry
+	festState.Phases[phaseName] = s
+
+	// Save back to file
+	return saveFestivalState(ctx, festivalPath, festState)
+}
+
+// Initialize sets up the workflow state with step information.
+func (s *WorkflowState) Initialize(steps []WorkflowStep) {
+	s.TotalSteps = len(steps)
+	s.Steps = make(map[int]*StepState)
+
+	for _, step := range steps {
+		s.Steps[step.Number] = &StepState{
+			Number: step.Number,
+			Status: StepStatusPending,
+		}
+	}
+}
+
+// GetCurrentStepState returns the state for the current step.
+// Returns nil if no state exists for the current step.
+func (s *WorkflowState) GetCurrentStepState() *StepState {
+	return s.Steps[s.CurrentStep]
+}
+
+// GetStepState returns the state for a specific step number.
+func (s *WorkflowState) GetStepState(stepNum int) *StepState {
+	return s.Steps[stepNum]
+}
+
+// StartCurrentStep marks the current step as in progress.
+func (s *WorkflowState) StartCurrentStep() {
+	state := s.GetOrCreateStepState(s.CurrentStep)
+	if state.Status == StepStatusPending {
+		state.Status = StepStatusInProgress
+		now := time.Now().UTC()
+		state.StartedAt = &now
+	}
+}
+
+// CompleteCurrentStep marks the current step as completed.
+func (s *WorkflowState) CompleteCurrentStep() {
+	s.MarkCurrentStep(StepStatusCompleted, "")
+}
+
+// MarkCurrentStep marks the current step with a terminal status and optional note.
+func (s *WorkflowState) MarkCurrentStep(status StepStatus, note string) {
+	state := s.GetOrCreateStepState(s.CurrentStep)
+	state.Status = status
+	state.Feedback = note
+	now := time.Now().UTC()
+	state.CompletedAt = &now
+}
+
+// Advance moves to the next step if current is completed.
+// Returns error if current step is not terminal or if already at the last step.
+func (s *WorkflowState) Advance() error {
+	state := s.GetCurrentStepState()
+	if state == nil || !state.Status.IsTerminal() {
+		return errors.New("current step must be terminal before advancing")
+	}
+
+	if s.CurrentStep >= s.TotalSteps {
+		return errors.New("already at the last step")
+	}
+
+	s.CurrentStep++
+	s.StartCurrentStep()
+	return nil
+}
+
+// Approve approves a blocking checkpoint and advances to the next step.
+func (s *WorkflowState) Approve() error {
+	s.CompleteCurrentStep()
+	if s.CurrentStep < s.TotalSteps {
+		return s.Advance()
+	}
+	return nil
+}
+
+// Reject rejects the current step with feedback and marks it as blocked.
+func (s *WorkflowState) Reject(feedback string) {
+	state := s.GetOrCreateStepState(s.CurrentStep)
+	state.Status = StepStatusBlocked
+	state.Feedback = feedback
+}
+
+// Reset resets the workflow to step 1 and clears all step states.
+func (s *WorkflowState) Reset() {
+	s.CurrentStep = 1
+	for _, state := range s.Steps {
+		state.Status = StepStatusPending
+		state.StartedAt = nil
+		state.CompletedAt = nil
+		state.Feedback = ""
+	}
+	s.UpdatedAt = time.Now().UTC()
+}
+
+// IsComplete returns true if all steps are completed.
+func (s *WorkflowState) IsComplete() bool {
+	if s.TotalSteps == 0 {
+		return false
+	}
+
+	for i := 1; i <= s.TotalSteps; i++ {
+		state := s.Steps[i]
+		if state == nil || !state.Status.IsTerminal() {
+			return false
+		}
+	}
+	return true
+}
+
+// CompletedCount returns the number of terminal steps (completed or skipped).
+func (s *WorkflowState) CompletedCount() int {
+	count := 0
+	for _, state := range s.Steps {
+		if state.Status.IsTerminal() {
+			count++
+		}
+	}
+	return count
+}
+
+// ProgressPercent returns the completion percentage.
+func (s *WorkflowState) ProgressPercent() float64 {
+	if s.TotalSteps == 0 {
+		return 0
+	}
+	return float64(s.CompletedCount()) / float64(s.TotalSteps) * 100
+}
+
+// GetOrCreateStepState returns existing step state or creates a new one.
+func (s *WorkflowState) GetOrCreateStepState(stepNum int) *StepState {
+	if s.Steps == nil {
+		s.Steps = make(map[int]*StepState)
+	}
+
+	if state, ok := s.Steps[stepNum]; ok {
+		return state
+	}
+
+	state := &StepState{
+		Number: stepNum,
+		Status: StepStatusPending,
+	}
+	s.Steps[stepNum] = state
+	return state
+}
+
+// --- Event generation helpers for StateStore integration ---
+
+// EmitInitEvents generates events for workflow initialization.
+func EmitInitEvents(phaseName string, totalSteps int) []WorkflowEvent {
+	return []WorkflowEvent{{
+		EventType:  "wf_init",
+		Phase:      phaseName,
+		TotalSteps: totalSteps,
+	}}
+}
+
+// EmitStepStartEvents generates events for starting a step.
+func EmitStepStartEvents(phaseName string, step int) []WorkflowEvent {
+	return []WorkflowEvent{{
+		EventType: "wf_step_start",
+		Phase:     phaseName,
+		Step:      step,
+	}}
+}
+
+// EmitStepDoneEvents generates events for completing a step.
+func EmitStepDoneEvents(phaseName string, step int) []WorkflowEvent {
+	return EmitStepDoneWithFeedbackEvents(phaseName, step, "")
+}
+
+// EmitStepDoneWithFeedbackEvents generates completion events with optional note metadata.
+func EmitStepDoneWithFeedbackEvents(phaseName string, step int, feedback string) []WorkflowEvent {
+	return []WorkflowEvent{{
+		EventType: "wf_step_done",
+		Phase:     phaseName,
+		Step:      step,
+		Feedback:  feedback,
+	}}
+}
+
+// EmitStepSkipEvents generates events for intentionally skipped steps.
+func EmitStepSkipEvents(phaseName string, step int, feedback string) []WorkflowEvent {
+	return []WorkflowEvent{{
+		EventType: "wf_step_skip",
+		Phase:     phaseName,
+		Step:      step,
+		Feedback:  feedback,
+	}}
+}
+
+// EmitStepBlockEvents generates events for blocking a step.
+func EmitStepBlockEvents(phaseName string, step int, feedback string) []WorkflowEvent {
+	return []WorkflowEvent{{
+		EventType: "wf_step_block",
+		Phase:     phaseName,
+		Step:      step,
+		Feedback:  feedback,
+	}}
+}
+
+// EmitAdvanceEvents generates events for advancing to a step.
+func EmitAdvanceEvents(phaseName string, step int) []WorkflowEvent {
+	return []WorkflowEvent{{
+		EventType: "wf_advance",
+		Phase:     phaseName,
+		Step:      step,
+	}}
+}
+
+// EmitResetEvents generates events for resetting a workflow.
+func EmitResetEvents(phaseName string) []WorkflowEvent {
+	return []WorkflowEvent{{
+		EventType: "wf_reset",
+		Phase:     phaseName,
+	}}
+}

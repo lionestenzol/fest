@@ -1,0 +1,92 @@
+Festival Structure - Three-Level Hierarchy
+==========================================
+
+Festival Methodology uses a three-level hierarchy:
+
+  FESTIVAL (the project)
+    └── PHASE (major stage of work)
+          └── SEQUENCE (group of related tasks)
+                └── TASK (atomic unit of work)
+
+Naming Conventions (MANDATORY)
+------------------------------
+
+  Phases:     NNN_PHASE_NAME      3-digit, UPPERCASE
+  Sequences:  NN_sequence_name    2-digit, lowercase
+  Tasks:      NN_task_name.md     2-digit, lowercase, .md extension
+
+Required Files at Each Level
+----------------------------
+
+  Festival:   FESTIVAL_OVERVIEW.md, FESTIVAL_RULES.md
+  Phase:      PHASE_GOAL.md
+  Sequence:   SEQUENCE_GOAL.md
+  Task:       Individual .md files with task instructions
+
+Optional but Recommended
+------------------------
+
+  Festival:   CONTEXT.md (decisions/rationale), TODO.md, fest.yaml
+  Phase:      IMPLEMENTATION_SPEC.md (for implementation phases)
+  Sequence:   results/ directory (for output artifacts)
+
+Phase Types
+-----------
+
+Every phase has a type that determines its structure:
+
+  WORKFLOW phases (use WORKFLOW.md, no sequences):
+    planning           WORKFLOW.md, inputs/, decisions/, plan/
+    research           WORKFLOW.md, sources/, findings/, analysis templates
+    ingest             WORKFLOW.md, input_specs/, output_specs/
+
+  SEQUENCE phases (use numbered sequences + task files):
+    implementation     Numbered sequences + numbered task files + quality gates
+
+  FREEFORM phases (PHASE_GOAL.md only):
+    review             Review criteria and stakeholder sign-off
+    non_coding_action  Action items and verification steps
+
+Create: fest create phase --name "001_IMPLEMENT" --type implementation
+
+Festival Lifecycle Directories
+------------------------------
+
+  festivals/
+    planning/       Festivals being planned
+    ready/          Ready for execution (planned and reviewed)
+    active/         Currently executing
+    ritual/         Recurring festivals (run periodically)
+    dungeon/        Final/non-active states
+      completed/    Successfully finished
+      archived/     Preserved but inactive
+      someday/      Deferred indefinitely
+
+Parallel Execution
+------------------
+
+Nodes with the same number can run in parallel at any level:
+
+  002_FRONTEND/ + 002_BACKEND/      Parallel phases
+  01_auth/ + 01_payments/           Parallel sequences
+  01_frontend.md + 01_backend.md    Parallel tasks
+
+Quality Gates (REQUIRED for Implementation Sequences)
+-----------------------------------------------------
+
+Every implementation sequence MUST end with quality gate tasks:
+
+  XX_testing.md      Verify functionality works
+  XX_review.md       Review code quality
+  XX_iterate.md      Address findings
+  XX_commit.md       Commit changes
+
+Use 'fest gates apply --approve' to add quality gates automatically.
+
+Complete Example Tree
+---------------------
+
+Run: fest understand structure --scaffold standard
+
+For detailed requirements: fest understand rules
+For template variables:    fest understand templates

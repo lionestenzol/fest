@@ -1,0 +1,56 @@
+my-festival/                         type: research (or standard + extra phases)
+├── FESTIVAL_GOAL.md                 [REQUIRED]
+├── FESTIVAL_OVERVIEW.md             [REQUIRED]
+├── FESTIVAL_RULES.md                [REQUIRED]
+├── TODO.md
+├── fest.yaml
+├── gates/
+│   └── implementation/              Configurable quality gate templates
+│       ├── QUALITY_GATE_TESTING.md
+│       ├── QUALITY_GATE_REVIEW.md
+│       ├── QUALITY_GATE_ITERATE.md
+│       └── QUALITY_GATE_FEST_COMMIT.md
+│
+├── 001_INGEST/                      type: ingest (WORKFLOW.md)
+│   ├── PHASE_GOAL.md                [REQUIRED]
+│   ├── WORKFLOW.md                  Ingest workflow
+│   ├── input_specs/
+│   │   └── README.md
+│   └── output_specs/
+│       └── README.md
+│
+├── 002_RESEARCH/                    type: research (WORKFLOW.md)
+│   ├── PHASE_GOAL.md                [REQUIRED]
+│   ├── WORKFLOW.md                  Research workflow
+│   ├── analysis.md                  Analysis template
+│   ├── comparison.md                Comparison template
+│   ├── investigation.md             Investigation template
+│   ├── specification.md             Specification template
+│   ├── sources/
+│   │   └── INDEX.md                 Source tracking registry
+│   └── findings/
+│       └── INDEX.md                 Findings tracking registry
+│
+├── 003_SYNTHESIZE/                  type: planning (WORKFLOW.md)
+│   ├── PHASE_GOAL.md                [REQUIRED]
+│   ├── WORKFLOW.md                  Planning process
+│   ├── inputs/
+│   │   └── README.md
+│   ├── decisions/
+│   │   └── INDEX.md
+│   └── plan/
+│       └── README.md
+│
+├── 004_IMPLEMENT_CORE/              type: implementation (quality gates)
+│   ├── PHASE_GOAL.md                [REQUIRED]
+│   ├── 01_foundation/
+│   │   ├── SEQUENCE_GOAL.md         [REQUIRED]
+│   │   ├── [numbered task files]
+│   │   └── [quality gates]          ← testing, review, iterate, fest_commit
+│   └── 02_data_layer/
+│       ├── SEQUENCE_GOAL.md         [REQUIRED]
+│       ├── [numbered task files]
+│       └── [quality gates]          ← testing, review, iterate, fest_commit
+│
+└── 005_VALIDATE/                    type: review (freeform)
+    └── PHASE_GOAL.md                [REQUIRED] Review criteria and sign-off

@@ -1,0 +1,30 @@
+my-festival/                         type: standard
+├── FESTIVAL_GOAL.md                 [REQUIRED] Festival objective
+├── FESTIVAL_OVERVIEW.md             [REQUIRED] Goal and success criteria
+├── FESTIVAL_RULES.md                [REQUIRED] Quality standards
+├── TODO.md                          Task checklist
+├── fest.yaml                        Quality gate config
+├── gates/
+│   └── implementation/              Configurable quality gate templates
+│       ├── QUALITY_GATE_TESTING.md
+│       ├── QUALITY_GATE_REVIEW.md
+│       ├── QUALITY_GATE_ITERATE.md
+│       └── QUALITY_GATE_FEST_COMMIT.md
+│
+├── 001_INGEST/                      type: ingest (WORKFLOW.md)
+│   ├── PHASE_GOAL.md                [REQUIRED]
+│   ├── WORKFLOW.md                  Ingest workflow
+│   ├── input_specs/                 Raw input materials
+│   │   └── README.md
+│   └── output_specs/                Structured output specs
+│       └── README.md
+│
+└── 002_PLAN/                        type: planning (WORKFLOW.md)
+    ├── PHASE_GOAL.md                [REQUIRED]
+    ├── WORKFLOW.md                  Planning process
+    ├── inputs/                      Reference materials
+    │   └── README.md
+    ├── decisions/                   Captured decisions
+    │   └── INDEX.md
+    └── plan/                        Resulting plans
+        └── README.md
