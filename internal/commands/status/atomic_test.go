@@ -460,6 +460,144 @@ func TestAtomicStatusChange_ContextCancelled(t *testing.T) {
 	}
 }
 
+// TestAtomicStatusChange_CwdInsideFestival reproduces the Windows self-lock
+// bug: on Windows, a directory that is (or contains) a process's current
+// working directory cannot be renamed or removed. Since `fest promote` is
+// naturally run from inside the festival being promoted, this used to make
+// the move fail with "used by another process". AtomicStatusChange must
+// step out of the way before touching the filesystem.
+func TestAtomicStatusChange_CwdInsideFestival(t *testing.T) {
+	festName := "cwd-lock-fest-CL0001"
+	_, festPath := setupFestivalDir(t, "planning", festName)
+
+	origCwd, err := os.Getwd()
+	if err != nil {
+		t.Fatalf("failed to get original cwd: %v", err)
+	}
+	defer func() {
+		_ = os.Chdir(origCwd)
+	}()
+
+	if err := os.Chdir(festPath); err != nil {
+		t.Fatalf("failed to chdir into festival dir: %v", err)
+	}
+
+	newPath, err := AtomicStatusChange(context.Background(), festPath, "planning", "ready")
+	if err != nil {
+		t.Fatalf("AtomicStatusChange should succeed even when cwd is inside the festival dir: %v", err)
+	}
+
+	if _, err := os.Stat(newPath); err != nil {
+		t.Errorf("destination should exist: %v", err)
+	}
+	if _, err := os.Stat(festPath); !os.IsNotExist(err) {
+		t.Error("old festival path should be fully gone, not left as an empty shell")
+	}
+
+	cwdAfter, err := os.Getwd()
+	if err != nil {
+		t.Fatalf("failed to get cwd after move: %v", err)
+	}
+	if _, statErr := os.Stat(cwdAfter); statErr != nil {
+		t.Errorf("process cwd after the move should still point at a valid directory, got %q: %v", cwdAfter, statErr)
+	}
+}
+
+// TestAtomicStatusChange_CwdInsideNestedSubdir covers the more common real
+// case: fest is run from a phase/sequence subdirectory inside the festival
+// (per the fest skill's convention of cd'ing into the festival before
+// running festival-scoped commands), not the festival root itself.
+func TestAtomicStatusChange_CwdInsideNestedSubdir(t *testing.T) {
+	festName := "cwd-lock-nested-CL0002"
+	_, festPath := setupFestivalDir(t, "planning", festName)
+
+	nested := filepath.Join(festPath, "001_PHASE", "01_sequence")
+	if err := os.MkdirAll(nested, 0755); err != nil {
+		t.Fatalf("failed to create nested dir: %v", err)
+	}
+
+	origCwd, err := os.Getwd()
+	if err != nil {
+		t.Fatalf("failed to get original cwd: %v", err)
+	}
+	defer func() {
+		_ = os.Chdir(origCwd)
+	}()
+
+	if err := os.Chdir(nested); err != nil {
+		t.Fatalf("failed to chdir into nested dir: %v", err)
+	}
+
+	newPath, err := AtomicStatusChange(context.Background(), festPath, "planning", "ready")
+	if err != nil {
+		t.Fatalf("AtomicStatusChange should succeed even when cwd is nested inside the festival dir: %v", err)
+	}
+	if _, err := os.Stat(newPath); err != nil {
+		t.Errorf("destination should exist: %v", err)
+	}
+}
+
+// TestEscapeCwdIfInside covers the helper directly: inside path, inside a
+// descendant, and outside path (sibling / unrelated) cases.
+func TestEscapeCwdIfInside(t *testing.T) {
+	origCwd, err := os.Getwd()
+	if err != nil {
+		t.Fatalf("failed to get original cwd: %v", err)
+	}
+	defer func() {
+		_ = os.Chdir(origCwd)
+	}()
+
+	root := resolvePath(t, t.TempDir())
+	target := filepath.Join(root, "target")
+	nested := filepath.Join(target, "sub", "deep")
+	sibling := filepath.Join(root, "sibling")
+	for _, d := range []string{target, nested, sibling} {
+		if err := os.MkdirAll(d, 0755); err != nil {
+			t.Fatalf("failed to create %s: %v", d, err)
+		}
+	}
+
+	t.Run("cwd is exactly the path", func(t *testing.T) {
+		if err := os.Chdir(target); err != nil {
+			t.Fatal(err)
+		}
+		if err := escapeCwdIfInside(target, sibling); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		cwd, _ := os.Getwd()
+		if resolvePath(t, cwd) != sibling {
+			t.Errorf("expected cwd to move to %s, got %s", sibling, cwd)
+		}
+	})
+
+	t.Run("cwd is nested inside the path", func(t *testing.T) {
+		if err := os.Chdir(nested); err != nil {
+			t.Fatal(err)
+		}
+		if err := escapeCwdIfInside(target, sibling); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		cwd, _ := os.Getwd()
+		if resolvePath(t, cwd) != sibling {
+			t.Errorf("expected cwd to move to %s, got %s", sibling, cwd)
+		}
+	})
+
+	t.Run("cwd is outside the path (no-op)", func(t *testing.T) {
+		if err := os.Chdir(sibling); err != nil {
+			t.Fatal(err)
+		}
+		if err := escapeCwdIfInside(target, root); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		cwd, _ := os.Getwd()
+		if resolvePath(t, cwd) != sibling {
+			t.Errorf("expected cwd to remain at %s (no-op), got %s", sibling, cwd)
+		}
+	})
+}
+
 func TestRecordStatusChange_ContextCancelled(t *testing.T) {
 	root := resolvePath(t, t.TempDir())
 	festPath := filepath.Join(root, "test-fest")

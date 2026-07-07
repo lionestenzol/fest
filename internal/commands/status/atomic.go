@@ -22,6 +22,18 @@ func AtomicStatusChange(ctx context.Context, festivalPath, fromStatus, toStatus 
 	festivalName := filepath.Base(festivalPath)
 	festivalsRoot := festivalsRootFromPath(festivalPath, fromStatus)
 
+	// Windows holds an implicit lock on any directory that is a process's
+	// current working directory (or an ancestor of it) -- renaming or
+	// removing festivalPath then fails with "used by another process" if
+	// fest was invoked from inside the festival being promoted, which is
+	// the natural way to run `fest promote`. Step out to festivalsRoot
+	// (guaranteed to exist and untouched by the move) before touching the
+	// filesystem. No-op on platforms without this restriction, and a no-op
+	// whenever cwd isn't actually inside festivalPath.
+	if err := escapeCwdIfInside(festivalPath, festivalsRoot); err != nil {
+		return "", err
+	}
+
 	// Record status history before move
 	if err := RecordStatusChange(ctx, festivalPath, fromStatus, toStatus, ""); err != nil {
 		// Log warning but don't fail - history is optional
@@ -94,4 +106,34 @@ func updateRegistry(ctx context.Context, festivalsRoot, festivalName, newStatus,
 
 	// Update with event logging
 	_ = reg.UpdateStatusWithEvent(ctx, festivalID, oldStatus, newStatus)
+}
+
+// escapeCwdIfInside changes the process's working directory to safeDir if
+// the current working directory is path itself or a descendant of it.
+// It's a no-op (returns nil without changing anything) when cwd isn't
+// inside path. safeDir must already exist.
+func escapeCwdIfInside(path, safeDir string) error {
+	cwd, err := os.Getwd()
+	if err != nil {
+		return err
+	}
+	absPath, err := filepath.Abs(path)
+	if err != nil {
+		return err
+	}
+	absCwd, err := filepath.Abs(cwd)
+	if err != nil {
+		return err
+	}
+
+	rel, err := filepath.Rel(absPath, absCwd)
+	if err != nil {
+		return nil // can't relate the paths (e.g. different volumes) -- assume not inside
+	}
+	inside := rel == "." || !strings.HasPrefix(rel, "..")
+	if !inside {
+		return nil
+	}
+
+	return os.Chdir(safeDir)
 }
